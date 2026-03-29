@@ -1,0 +1,28 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: nginx-demo-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: nginx-demo
+      rules:
+        - alert: NginxDemoDown
+          expr: absent(up{job="nginx-demo"}) == 1
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "nginx-demo is down"
+            description: "nginx-demo has been unreachable for more than 1 minute."
+
+        - alert: NginxDemoHighMemory
+          expr: container_memory_usage_bytes{container="nginx", namespace=~"dev|prod"} > 100 * 1024 * 1024
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "nginx-demo high memory usage"
+            description: "nginx-demo memory usage is above 100MB for 5 minutes."
