@@ -1,0 +1,379 @@
+# https://taskfile.dev
+version: '3'
+
+vars:
+  CLUSTER_NAME: ms-lab
+  COLIMA_CPU: 4
+  COLIMA_MEMORY: 8
+  COLIMA_DISK: 60
+  ARGOCD_NS: argocd
+  MONITORING_NS: monitoring
+  LOCALSTACK_PORT: 4566
+  ARGOCD_PORT: 9090
+  GRAFANA_PORT: 3000
+  PROMETHEUS_PORT: 9091
+
+# ─────────────────────────────────────────────
+# Lifecycle
+# ─────────────────────────────────────────────
+tasks:
+
+  up:
+    desc: Start full lab environment
+    cmds:
+      - task: colima:start
+      - task: cluster:create
+      - task: localstack:start
+      - task: argocd:install
+      - task: monitoring:install
+      - echo ""
+      - echo "========================================="
+      - echo "  Lab is ready!"
+      - 'echo "  ArgoCD UI  -> task argocd:ui"'
+      - 'echo "  Grafana    -> task grafana:ui"'
+      - 'echo "  k9s        -> task k9s"'
+      - echo "========================================="
+
+  down:
+    desc: Stop and clean up everything
+    cmds:
+      - task: localstack:stop
+      - task: cluster:delete
+      - task: colima:stop
+
+  status:
+    desc: Show status of all components
+    cmds:
+      - echo "--- Colima ---"
+      - colima status 2>/dev/null || echo "  not running"
+      - echo ""
+      - echo "--- Docker ---"
+      - cmd: 'docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}" 2>/dev/null || echo "  not running"'
+        ignore_error: true
+      - echo ""
+      - echo "--- k3d Cluster ---"
+      - k3d cluster list 2>/dev/null || echo "  no clusters"
+      - echo ""
+      - echo "--- Kubernetes ---"
+      - kubectl get nodes 2>/dev/null || echo "  not connected"
+      - echo ""
+      - echo "--- LocalStack ---"
+      - cmd: 'curl -s http://localhost:{{.LOCALSTACK_PORT}}/_localstack/health | jq . 2>/dev/null || echo "  not running"'
+        ignore_error: true
+
+  doctor:
+    desc: Verify all prerequisites are installed
+    cmds:
+      - echo "Checking required tools..."
+      - echo ""
+      - cmd: colima version 2>/dev/null && echo "  ✓ colima" || echo "  ✗ colima — brew install colima"
+        ignore_error: true
+      - cmd: docker --version 2>/dev/null && echo "  ✓ docker" || echo "  ✗ docker — brew install docker"
+        ignore_error: true
+      - cmd: docker compose version 2>/dev/null && echo "  ✓ docker-compose" || echo "  ✗ docker-compose — brew install docker-compose"
+        ignore_error: true
+      - cmd: k3d version 2>/dev/null && echo "  ✓ k3d" || echo "  ✗ k3d — brew install k3d"
+        ignore_error: true
+      - cmd: kubectl version --client --short 2>/dev/null && echo "  ✓ kubectl" || echo "  ✗ kubectl — brew install kubernetes-cli"
+        ignore_error: true
+      - cmd: helm version --short 2>/dev/null && echo "  ✓ helm" || echo "  ✗ helm — brew install helm"
+        ignore_error: true
+      - cmd: kustomize version 2>/dev/null && echo "  ✓ kustomize" || echo "  ✗ kustomize — brew install kustomize"
+        ignore_error: true
+      - cmd: terraform version 2>/dev/null | head -1 && echo "  ✓ terraform" || echo "  ✗ terraform — brew install terraform"
+        ignore_error: true
+      - cmd: argocd version --client --short 2>/dev/null && echo "  ✓ argocd" || echo "  ✗ argocd — brew install argocd"
+        ignore_error: true
+      - cmd: localstack --version 2>/dev/null && echo "  ✓ localstack" || echo "  ✗ localstack — brew install localstack/tap/localstack-cli"
+        ignore_error: true
+      - cmd: aws --version 2>/dev/null && echo "  ✓ aws-cli" || echo "  ✗ aws-cli — brew install awscli"
+        ignore_error: true
+      - cmd: k9s version --short 2>/dev/null && echo "  ✓ k9s" || echo "  ✗ k9s — brew install k9s"
+        ignore_error: true
+      - cmd: stern --version 2>/dev/null && echo "  ✓ stern" || echo "  ✗ stern — brew install stern"
+        ignore_error: true
+      - cmd: jq --version 2>/dev/null && echo "  ✓ jq" || echo "  ✗ jq — brew install jq"
+        ignore_error: true
+      - cmd: yq --version 2>/dev/null && echo "  ✓ yq" || echo "  ✗ yq — brew install yq"
+        ignore_error: true
+      - echo ""
+      - echo "Done."
+
+  reset:
+    desc: Full reset — delete cluster, volumes, and restart
+    prompt: This will destroy all lab data. Continue?
+    cmds:
+      - task: down
+      - docker system prune -af --volumes 2>/dev/null || true
+      - task: up
+
+  # ─────────────────────────────────────────────
+  # Colima
+  # ─────────────────────────────────────────────
+
+  colima:start:
+    desc: Start Colima runtime
+    cmds:
+      - 'echo "Starting Colima (cpu={{.COLIMA_CPU}}, mem={{.COLIMA_MEMORY}}GB, disk={{.COLIMA_DISK}}GB)..."'
+      - colima start --cpu {{.COLIMA_CPU}} --memory {{.COLIMA_MEMORY}} --disk {{.COLIMA_DISK}} 2>/dev/null || echo "Colima already running"
+    status:
+      - colima status 2>/dev/null
+
+  colima:stop:
+    desc: Stop Colima runtime
+    cmds:
+      - colima stop 2>/dev/null || true
+
+  # ─────────────────────────────────────────────
+  # k3d Cluster
+  # ─────────────────────────────────────────────
+
+  cluster:create:
+    desc: Create k3d cluster
+    cmds:
+      - echo "Creating k3d cluster '{{.CLUSTER_NAME}}'..."
+      - >-
+        k3d cluster create {{.CLUSTER_NAME}}
+        --servers 1
+        --agents 2
+        -p "8080:80@loadbalancer"
+        -p "8443:443@loadbalancer"
+        --k3s-arg "--disable=traefik@server:0"
+        --wait
+      - kubectl cluster-info
+    status:
+      - k3d cluster list 2>/dev/null | grep -q {{.CLUSTER_NAME}}
+
+  cluster:delete:
+    desc: Delete k3d cluster
+    cmds:
+      - k3d cluster delete {{.CLUSTER_NAME}} 2>/dev/null || true
+
+  cluster:start:
+    desc: Start existing k3d cluster
+    cmds:
+      - k3d cluster start {{.CLUSTER_NAME}}
+
+  cluster:stop:
+    desc: Stop k3d cluster without deleting
+    cmds:
+      - k3d cluster stop {{.CLUSTER_NAME}}
+
+  # ─────────────────────────────────────────────
+  # LocalStack
+  # ─────────────────────────────────────────────
+
+  localstack:start:
+    desc: Start LocalStack (AWS emulator)
+    cmds:
+      - echo "Starting LocalStack..."
+      - localstack start -d
+      - echo "Waiting for LocalStack to be ready..."
+      - localstack wait -t 30
+      - 'echo "LocalStack ready at http://localhost:{{.LOCALSTACK_PORT}}"'
+    status:
+      - 'curl -sf http://localhost:{{.LOCALSTACK_PORT}}/_localstack/health'
+
+  localstack:stop:
+    desc: Stop LocalStack
+    cmds:
+      - localstack stop 2>/dev/null || true
+
+  localstack:health:
+    desc: Check LocalStack service health
+    cmds:
+      - 'curl -s http://localhost:{{.LOCALSTACK_PORT}}/_localstack/health | jq .'
+
+  # ─────────────────────────────────────────────
+  # ArgoCD
+  # ─────────────────────────────────────────────
+
+  argocd:install:
+    desc: Install ArgoCD on the cluster
+    cmds:
+      - helm repo add argo https://argoproj.github.io/argo-helm 2>/dev/null || true
+      - helm repo update argo
+      - >-
+        helm upgrade --install argocd argo/argo-cd
+        --namespace {{.ARGOCD_NS}}
+        --create-namespace
+        --set server.service.type=ClusterIP
+        --set configs.params."server\.insecure"=true
+        --wait
+      - echo ""
+      - 'echo "ArgoCD installed. Get password with -> task argocd:password"'
+
+  argocd:password:
+    desc: Get ArgoCD admin password
+    cmds:
+      - >-
+        kubectl -n {{.ARGOCD_NS}} get secret argocd-initial-admin-secret
+        -o jsonpath="{.data.password}" | base64 -d && echo ""
+
+  argocd:ui:
+    desc: Open ArgoCD UI (port-forward)
+    cmds:
+      - 'echo "ArgoCD UI -> https://localhost:{{.ARGOCD_PORT}}"'
+      - echo "User -> admin | Password -> task argocd:password"
+      - 'kubectl port-forward svc/argocd-server -n {{.ARGOCD_NS}} {{.ARGOCD_PORT}}:443'
+
+  argocd:status:
+    desc: Show ArgoCD application sync status
+    cmds:
+      - cmd: 'argocd app list --server localhost:{{.ARGOCD_PORT}} --insecure 2>/dev/null || kubectl get applications -n {{.ARGOCD_NS}} 2>/dev/null || echo "No apps found"'
+        ignore_error: true
+
+  # ─────────────────────────────────────────────
+  # Monitoring
+  # ─────────────────────────────────────────────
+
+  monitoring:install:
+    desc: Install Prometheus + Grafana + Loki
+    cmds:
+      - helm repo add prometheus-community https://prometheus-community.github.io/helm-charts 2>/dev/null || true
+      - helm repo add grafana https://grafana.github.io/helm-charts 2>/dev/null || true
+      - helm repo update prometheus-community grafana
+      - >-
+        helm upgrade --install monitoring prometheus-community/kube-prometheus-stack
+        --namespace {{.MONITORING_NS}}
+        --create-namespace
+        --set grafana.adminPassword=admin
+        --set prometheus.prometheusSpec.retention=6h
+        --set prometheus.prometheusSpec.resources.requests.memory=256Mi
+        --set prometheus.prometheusSpec.resources.limits.memory=512Mi
+        --wait
+      - >-
+        helm upgrade --install loki grafana/loki-stack
+        --namespace {{.MONITORING_NS}}
+        --set grafana.enabled=false
+        --set promtail.enabled=true
+        --wait
+      - echo ""
+      - echo "Monitoring installed."
+      - 'echo "  Grafana  -> task grafana:ui (admin/admin)"'
+
+  grafana:ui:
+    desc: Open Grafana UI (port-forward)
+    cmds:
+      - 'echo "Grafana -> http://localhost:{{.GRAFANA_PORT}} (admin/admin)"'
+      - 'kubectl port-forward svc/monitoring-grafana -n {{.MONITORING_NS}} {{.GRAFANA_PORT}}:80'
+
+  prometheus:ui:
+    desc: Open Prometheus UI (port-forward)
+    cmds:
+      - 'echo "Prometheus -> http://localhost:{{.PROMETHEUS_PORT}}"'
+      - 'kubectl port-forward svc/monitoring-kube-prometheus-prometheus -n {{.MONITORING_NS}} {{.PROMETHEUS_PORT}}:9090'
+
+  # ─────────────────────────────────────────────
+  # Terraform (LocalStack)
+  # ─────────────────────────────────────────────
+
+  tf:init:
+    desc: Initialize Terraform for local environment
+    dir: terraform/environments/local
+    cmds:
+      - terraform init
+
+  tf:plan:
+    desc: Plan Terraform changes against LocalStack
+    dir: terraform/environments/local
+    cmds:
+      - terraform plan
+
+  tf:apply:
+    desc: Apply Terraform to LocalStack
+    dir: terraform/environments/local
+    cmds:
+      - terraform apply -auto-approve
+
+  tf:destroy:
+    desc: Destroy Terraform resources on LocalStack
+    dir: terraform/environments/local
+    cmds:
+      - terraform destroy -auto-approve
+
+  tf:fmt:
+    desc: Format all Terraform files
+    cmds:
+      - terraform fmt -recursive terraform/
+
+  tf:validate:
+    desc: Validate Terraform configuration
+    dir: terraform/environments/local
+    cmds:
+      - terraform validate
+
+  tf:scan:
+    desc: Run security scan on Terraform code
+    cmds:
+      - echo "--- tfsec ---"
+      - tfsec terraform/ 2>/dev/null || echo "tfsec not installed"
+      - echo ""
+      - echo "--- checkov ---"
+      - checkov -d terraform/ --quiet 2>/dev/null || echo "checkov not installed"
+
+  # ─────────────────────────────────────────────
+  # Deploy
+  # ─────────────────────────────────────────────
+
+  deploy:
+    desc: Deploy all apps via ArgoCD app-of-apps
+    cmds:
+      - echo "Deploying applications..."
+      - kubectl apply -f argocd/app-of-apps.yaml
+      - echo "Waiting for sync..."
+      - kubectl get applications -n {{.ARGOCD_NS}} -w
+
+  deploy:app:
+    desc: Deploy a single ArgoCD application
+    cmds:
+      - kubectl apply -f argocd/apps/{{.CLI_ARGS}}.yaml
+      - echo "Deployed {{.CLI_ARGS}}"
+
+  # ─────────────────────────────────────────────
+  # Development Tools
+  # ─────────────────────────────────────────────
+
+  k9s:
+    desc: Launch k9s cluster explorer
+    cmds:
+      - k9s --context k3d-{{.CLUSTER_NAME}}
+
+  logs:
+    desc: Tail all pod logs (via stern)
+    cmds:
+      - stern ".*" --all-namespaces --since 5m
+
+  logs:ns:
+    desc: Tail logs in a specific namespace (usage — task logs:ns -- default)
+    cmds:
+      - stern ".*" --namespace {{.CLI_ARGS}} --since 5m
+
+  lazydocker:
+    desc: Launch lazydocker TUI
+    cmds:
+      - lazydocker
+
+  # ─────────────────────────────────────────────
+  # Testing
+  # ─────────────────────────────────────────────
+
+  test:
+    desc: Run smoke tests against the lab
+    cmds:
+      - echo "Running smoke tests..."
+      - echo ""
+      - echo "1. Cluster reachable?"
+      - kubectl cluster-info && echo "  ✓ cluster OK" || echo "  ✗ cluster FAIL"
+      - echo ""
+      - echo "2. ArgoCD running?"
+      - kubectl get pods -n {{.ARGOCD_NS}} --no-headers | grep -c Running | xargs -I{} echo "  ✓ {} ArgoCD pods running" || echo "  ✗ ArgoCD FAIL"
+      - echo ""
+      - echo "3. Monitoring running?"
+      - kubectl get pods -n {{.MONITORING_NS}} --no-headers | grep -c Running | xargs -I{} echo "  ✓ {} monitoring pods running" || echo "  ✗ Monitoring FAIL"
+      - echo ""
+      - echo "4. LocalStack healthy?"
+      - cmd: 'curl -sf http://localhost:{{.LOCALSTACK_PORT}}/_localstack/health > /dev/null && echo "  ✓ LocalStack OK" || echo "  ✗ LocalStack FAIL"'
+        ignore_error: true
+      - echo ""
+      - echo "Smoke tests complete."
