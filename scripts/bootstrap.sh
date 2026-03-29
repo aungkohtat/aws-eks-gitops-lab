@@ -35,7 +35,9 @@ if [ ! -f .envrc ]; then
   echo "Creating .envrc..."
   cat > .envrc << 'EOF'
 export LOCALSTACK_AUTH_TOKEN=$(security find-generic-password -s "localstack-auth-token" -w 2>/dev/null || echo "")
-export AWS_PROFILE=localstack
+export AWS_ACCESS_KEY_ID=test
+export AWS_SECRET_ACCESS_KEY=test
+export AWS_DEFAULT_REGION=us-east-1
 export AWS_ENDPOINT_URL=http://localhost:4566
 EOF
   echo "Run 'direnv allow' to activate."
