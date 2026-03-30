@@ -10,4 +10,6 @@ patches:
   - path: replicas-patch.yaml
 
 labels:
-  environment: dev
+  - pairs:
+      environment: dev
+    includeSelectors: false
