@@ -313,6 +313,59 @@ tasks:
       - checkov -d terraform/ --quiet 2>/dev/null || echo "checkov not installed"
 
   # ─────────────────────────────────────────────
+  # Secrets CSI Driver
+  # ─────────────────────────────────────────────
+
+  secrets-csi:install:
+    desc: Install Secrets Store CSI Driver + AWS provider
+    cmds:
+      - helm repo add secrets-store-csi-driver https://kubernetes-sigs.github.io/secrets-store-csi-driver/charts 2>/dev/null || true
+      - helm repo update secrets-store-csi-driver
+      - >-
+        helm upgrade --install csi-secrets-store
+        secrets-store-csi-driver/secrets-store-csi-driver
+        --namespace kube-system
+        --set syncSecret.enabled=true
+        --set enableSecretRotation=true
+        --wait
+      - echo ""
+      - echo "Installing AWS provider..."
+      - >-
+        kubectl apply -f
+        https://raw.githubusercontent.com/aws/secrets-store-csi-driver-provider-aws/main/deployment/aws-provider-installer.yaml
+      - echo ""
+      - echo "Secrets Store CSI Driver installed."
+
+  secrets-csi:status:
+    desc: Check Secrets Store CSI Driver pods
+    cmds:
+      - echo "--- CSI Driver ---"
+      - kubectl get pods -n kube-system -l app=secrets-store-csi-driver
+      - echo ""
+      - echo "--- AWS Provider ---"
+      - kubectl get pods -n kube-system -l app=csi-secrets-store-provider-aws
+
+  secrets-csi:deploy:
+    desc: Deploy SecretProviderClass to dev and prod
+    cmds:
+      - kubectl create namespace dev --dry-run=client -o yaml | kubectl apply -f -
+      - kubectl create namespace prod --dry-run=client -o yaml | kubectl apply -f -
+      - kustomize build secrets-csi/overlays/dev | kubectl apply -f -
+      - kustomize build secrets-csi/overlays/prod | kubectl apply -f -
+      - echo ""
+      - echo "SecretProviderClass deployed to dev and prod."
+
+  secrets-csi:verify:
+    desc: Verify secrets are mounted in pods
+    cmds:
+      - echo "--- SecretProviderClasses ---"
+      - kubectl get secretproviderclass -A 2>/dev/null || echo "  none found"
+      - echo ""
+      - echo "--- Synced Secrets ---"
+      - kubectl get secret app-secrets-synced -n dev 2>/dev/null || echo "  dev: not synced yet (pod must mount the volume first)"
+      - kubectl get secret app-secrets-synced -n prod 2>/dev/null || echo "  prod: not synced yet (pod must mount the volume first)"
+
+  # ─────────────────────────────────────────────
   # Deploy
   # ─────────────────────────────────────────────
 
