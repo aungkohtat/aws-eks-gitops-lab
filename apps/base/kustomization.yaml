@@ -6,4 +6,6 @@ resources:
   - service.yaml
 
 labels:
-  managed-by: kustomize
+  - pairs:
+      managed-by: kustomize
+    includeSelectors: false
