@@ -167,7 +167,7 @@ tasks:
     desc: Start LocalStack (AWS emulator)
     cmds:
       - echo "Starting LocalStack..."
-      - localstack start -d
+      - localstack start -d -e LOCALSTACK_ACKNOWLEDGE_ACCOUNT_REQUIREMENT=1
       - echo "Waiting for LocalStack to be ready..."
       - localstack wait -t 30
       - 'echo "LocalStack ready at http://localhost:{{.LOCALSTACK_PORT}}"'
@@ -241,12 +241,14 @@ tasks:
         --set prometheus.prometheusSpec.retention=6h
         --set prometheus.prometheusSpec.resources.requests.memory=256Mi
         --set prometheus.prometheusSpec.resources.limits.memory=512Mi
+        --set podSecurityPolicy.enabled=false
         --wait
       - >-
         helm upgrade --install loki grafana/loki-stack
         --namespace {{.MONITORING_NS}}
         --set grafana.enabled=false
         --set promtail.enabled=true
+        --set loki.isDefault=false
         --wait
       - echo ""
       - echo "Monitoring installed."
@@ -362,8 +364,10 @@ tasks:
       - kubectl get secretproviderclass -A 2>/dev/null || echo "  none found"
       - echo ""
       - echo "--- Synced Secrets ---"
-      - kubectl get secret app-secrets-synced -n dev 2>/dev/null || echo "  dev: not synced yet (pod must mount the volume first)"
-      - kubectl get secret app-secrets-synced -n prod 2>/dev/null || echo "  prod: not synced yet (pod must mount the volume first)"
+      - cmd: 'kubectl get secret app-secrets-synced -n dev 2>/dev/null || echo "  dev: not synced yet"'
+        ignore_error: true
+      - cmd: 'kubectl get secret app-secrets-synced -n prod 2>/dev/null || echo "  prod: not synced yet"'
+        ignore_error: true
 
   # ─────────────────────────────────────────────
   # Deploy
