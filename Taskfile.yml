@@ -267,6 +267,63 @@ tasks:
       - 'kubectl port-forward svc/monitoring-kube-prometheus-prometheus -n {{.MONITORING_NS}} {{.PROMETHEUS_PORT}}:9090'
 
   # ─────────────────────────────────────────────
+  # Service Mesh & Network Policies
+  # ─────────────────────────────────────────────
+
+  cilium:install:
+    desc: Install Cilium CNI and network policy engine
+    cmds:
+      - echo "Installing Cilium..."
+      - helm repo add cilium https://helm.cilium.io 2>/dev/null || true
+      - helm repo update cilium
+      - >-
+        helm upgrade --install cilium cilium/cilium
+        --namespace kube-system
+        --set kubeProxyReplacement=false
+        --set securityContext.capabilities.ciliumAgent="{CHOWN,KILL,NET_ADMIN,SYS_ADMIN,SYS_RESOURCE}"
+        --set securityContext.capabilities.cleanupSockets="{NET_ADMIN,SYS_RESOURCE}"
+        --set cgroup.autoMount.enabled=false
+        --set ipam.mode=kubernetes
+      - echo "Cilium release deployed. Waiting for rollout..."
+      - kubectl rollout status daemonset/cilium -n kube-system --timeout=5m || true
+      - echo "Cilium installed!"
+
+  istio:install:
+    desc: Install Istio service mesh
+    cmds:
+      - echo "Installing Istio..."
+      - helm repo add istio https://istio-release.storage.googleapis.com/charts 2>/dev/null || true
+      - helm repo update istio
+      - kubectl create namespace istio-system || true
+      - >-
+        helm upgrade --install istio-base istio/base
+        --namespace istio-system
+        --wait
+      - >-
+        helm upgrade --install istiod istio/istiod
+        --namespace istio-system
+        --set meshConfig.ingressSelector=istio
+        --wait
+      - echo "Istio control plane installed!"
+      - 'echo "Enable sidecar injection: kubectl label namespace NAMESPACE istio-injection=enabled"'
+
+  istio:gateway:
+    desc: Install Istio ingress gateway
+    cmds:
+      - echo "Installing Istio ingress gateway..."
+      - helm repo add istio https://istio-release.storage.googleapis.com/charts 2>/dev/null || true
+      - helm repo update istio
+      - kubectl create namespace istio-ingress || true
+      - kubectl label namespace istio-ingress istio-injection=enabled --overwrite || true
+      - >-
+        helm upgrade --install istio-ingress istio/gateway
+        --namespace istio-ingress
+        --set service.type=LoadBalancer
+        --wait
+      - echo "Istio gateway installed!"
+      - kubectl get svc -n istio-ingress
+
+  # ─────────────────────────────────────────────
   # Terraform (LocalStack)
   # ─────────────────────────────────────────────
 
